@@ -15,6 +15,9 @@
   --tap: 52px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  /* Inset máximo, estático: reserva espacio bajo la barra del sistema sin
+     provocar reflujos cuando el «chin» de Chrome se retrae. */
+  --safe-max-b: max(env(safe-area-max-inset-bottom, 0px), env(safe-area-inset-bottom, 0px), 36px);
   color-scheme: dark;
 }
 
@@ -30,17 +33,20 @@ html, body {
   overscroll-behavior: none;
 }
 
+html { height: 100%; }
+
 body { font-size: 16px; line-height: 1.35; }
+
+body {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 
 h1, h2, h3, button, input, select, textarea {
   font-family: inherit;
   line-height: inherit;
-}
-
-body {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
 }
 
 h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
@@ -91,14 +97,17 @@ p { margin: 0; }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px 12px calc(var(--safe-b) + 16px);
+  padding: 12px 12px calc(var(--safe-max-b) + 16px);
   min-height: 0;
+  overflow: hidden;
 }
+
+#screenHome { overflow-y: auto; -webkit-overflow-scrolling: touch; }
 
 .hero h2 { font-size: 1.25rem; margin-bottom: 4px; }
 .hero p { color: var(--muted); font-size: 0.92rem; line-height: 1.4; }
 
-#btnNewVisit { margin-top: auto; position: sticky; bottom: calc(var(--safe-b) + 8px); }
+#btnNewVisit { margin-top: auto; position: sticky; bottom: calc(var(--safe-max-b) + 8px); }
 
 .cards { display: flex; flex-direction: column; gap: 10px; }
 
@@ -193,18 +202,27 @@ p { margin: 0; }
 .chip.selected { background: rgba(47, 191, 134, 0.9); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
 
 /* ---------------------------------------------------------------- visita */
-#screenVisit { padding: 8px 10px calc(var(--safe-b) + 10px); gap: 8px; }
+#screenVisit { padding: 8px 10px calc(var(--safe-max-b) + 10px); gap: 8px; overflow: hidden; }
 
 #viewfinder {
   position: relative;
-  flex: 1;
-  min-height: 220px;
+  flex: 1 1 0;
+  min-height: 120px;
   border-radius: var(--radius);
   overflow: hidden;
   background: #000;
 }
 
-#cam { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* El vídeo va en absoluto: su proporción intrínseca (retrato en Android) no
+   puede empujar la altura del visor ni sacar los controles de la pantalla. */
+#cam {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 
 .cam-msg {
   position: absolute;
@@ -411,7 +429,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; animation: sheet-in 
   display: flex;
   gap: 10px;
   justify-content: flex-end;
-  padding: 12px 14px calc(12px + var(--safe-b));
+  padding: 12px 14px calc(12px + var(--safe-max-b));
   border-top: 1px solid var(--line);
 }
 .sheet-foot .btn { flex: 1; max-width: 220px; }
@@ -562,7 +580,7 @@ progress {
   position: fixed;
   left: 10px;
   right: 10px;
-  bottom: calc(var(--safe-b) + 76px);
+  top: calc(var(--safe-t) + 118px);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -587,7 +605,7 @@ progress {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   transition: opacity 260ms, transform 260ms;
 }
-.toast.out { opacity: 0; transform: translateY(8px); }
+.toast.out { opacity: 0; transform: translateY(-8px); }
 .toast.error { border-color: rgba(255, 93, 93, 0.55); }
 .toast.ok { border-color: rgba(47, 191, 134, 0.55); }
 .toast span { flex: 1; }
@@ -607,6 +625,18 @@ progress {
   .screen { max-width: 720px; width: 100%; margin: 0 auto; }
   #screenVisit { max-width: 860px; }
   .capture-row { grid-template-columns: 120px auto 120px; justify-content: center; }
+}
+
+/* Pantallas bajas: se recortan los elementos secundarios para que el visor
+   conserve tamaño y los controles sigan visibles. */
+@media (max-height: 760px) {
+  #screenVisit { gap: 6px; }
+  .shutter { width: 64px; height: 64px; border-width: 4px; }
+  .btn.stack { min-height: 46px; }
+  .strip { min-height: 58px; }
+  .thumb { width: 54px; height: 54px; }
+  .visit-nav button, .btn { min-height: 46px; }
+  .strip-head { font-size: 0.78rem; }
 }
 
 /* ------------------------------------------------------------ componentes */

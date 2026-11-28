@@ -1,7 +1,7 @@
 import { pad, slug } from './util.js';
 
 export const SCHEMA = 'fotos-visita-obra/v1';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 
 /** Extensión coherente con el MIME real de la grabación. */
 export function audioExt(mime = '') {

@@ -56,6 +56,43 @@ const browser = await chromium.launch({
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
 });
 const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 412, height: 915 }, deviceScaleFactor: 1 });
+await context.addInitScript(() => {
+  try {
+    Object.defineProperty(Navigator.prototype, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(Navigator.prototype, 'share', {
+      configurable: true,
+      value: async () => {
+        const error = new Error('Compartir ZIP bloqueado por el sistema');
+        error.name = 'NotAllowedError';
+        throw error;
+      },
+    });
+  } catch {
+    /* si no se puede simular, la prueba sigue con el comportamiento real */
+  }
+
+  // Cámara simulada en retrato (720x1280): reproduce el flujo real de Android,
+  // que era el que estiraba el visor y empujaba los controles fuera de pantalla.
+  try {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints = {}) => {
+      if (!constraints.video) return original(constraints);
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 1280;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#14352a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#2fbf86';
+      ctx.beginPath();
+      ctx.arc(360, 640, 220, 0, Math.PI * 2);
+      ctx.fill();
+      return canvas.captureStream(15);
+    };
+  } catch {
+    /* sin cámara simulada */
+  }
+});
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -73,6 +110,24 @@ try {
   await page.click('dialog[open] button:has-text("Crear visita")');
   await page.waitForSelector('#screenVisit:not([hidden])');
   await page.waitForFunction(() => document.querySelector('#appTitle')?.textContent === 'Prueba automatizada');
+  await page.waitForTimeout(400);
+
+  const layout = await page.evaluate(() => {
+    const box = (selector) => {
+      const el = document.querySelector(selector);
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+    };
+    return {
+      innerHeight: window.innerHeight,
+      viewfinder: box('#viewfinder'),
+      capture: box('#captureRow'),
+      nav: box('.visit-nav'),
+    };
+  });
+  assert.ok(layout.nav.bottom <= layout.innerHeight + 0.5, `la barra inferior se sale de pantalla: ${layout.nav.bottom} > ${layout.innerHeight}`);
+  assert.ok(layout.capture.bottom <= layout.nav.top + 0.5, 'la fila de disparo se solapa con la barra inferior');
+  assert.ok(layout.viewfinder.height >= 120, `el visor se ha quedado sin altura: ${layout.viewfinder.height}`);
 
   await page.setInputFiles('#fileImport', { name: 'foto.png', mimeType: 'image/png', buffer: PNG });
   await page.waitForFunction(() => document.querySelector('#nPhotos')?.textContent === '1');
@@ -123,11 +178,19 @@ try {
   const fileName = (await page.locator('.file-name').textContent()) || '';
   assert.match(fileName, /^prueba-automatizada-\d{4}-\d{2}-\d{2}_\d{4}\.zip$/);
 
-  const downloadPromise = page.waitForEvent('download');
-  await page.click('dialog[open] button:has-text("Descargar ZIP")');
-  const download = await downloadPromise;
   const outDir = path.join(root, 'tests', 'out');
   await mkdir(outDir, { recursive: true });
+
+  // Android rechaza el ZIP al compartir: debe descargarlo como respaldo.
+  const shareDownload = page.waitForEvent('download', { timeout: 15000 });
+  await page.click('dialog[open] .sheet-body button:has-text("Compartir")');
+  const fallback = await shareDownload;
+  await fallback.saveAs(path.join(outDir, 'export-fallback.zip'));
+  await page.waitForSelector('.toast:has-text("Se ha descargado")', { timeout: 8000 });
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.click('dialog[open] .sheet-body button:has-text("Descargar ZIP")');
+  const download = await downloadPromise;
   await download.saveAs(path.join(outDir, 'export.zip'));
 
   await page.click('dialog[open] .sheet-head .icon-btn');

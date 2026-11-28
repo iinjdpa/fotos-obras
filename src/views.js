@@ -5,6 +5,7 @@ import { confirmDialog, dialog, h, toast } from './ui.js';
 import { captureDialog } from './capture.js';
 import { recordDialog } from './record.js';
 import { buildVisitZip } from './export.js';
+import { APP_VERSION } from './manifest.js';
 import { download, fmtBytes, fmtDateTime, fmtDur } from './util.js';
 import { clearAll, requestPersistence, storageInfo } from './db.js';
 
@@ -586,7 +587,7 @@ export function openExportDialog() {
   const downloadBtn = h(
     'button',
     {
-      class: 'btn',
+      class: 'btn primary',
       type: 'button',
       disabled: true,
       title: 'Guardar el ZIP en la carpeta de descargas del móvil',
@@ -602,26 +603,60 @@ export function openExportDialog() {
   const shareBtn = h(
     'button',
     {
-      class: 'btn primary',
+      class: 'btn',
       type: 'button',
       disabled: true,
-      title: 'Compartir el ZIP con Drive, correo o mensajería',
-      onclick: async () => {
-        if (!result) return;
-        const file = new File([result.blob], result.filename, { type: 'application/zip' });
-        if (navigator.canShare?.({ files: [file] })) {
-          try {
-            await navigator.share({ files: [file], title: state.visit?.name || 'Visita de obra' });
-          } catch (error) {
-            if (error?.name !== 'AbortError') toast('No se pudo compartir el ZIP', { kind: 'error' });
-          }
-        } else {
-          toast('Este navegador no permite compartir ficheros; usa «Descargar ZIP»');
-        }
+      title: 'Intentar compartir el ZIP; si Android no lo permite, se descargará',
+      onclick: () => {
+        if (result) shareZip(result);
       },
     },
-    'Compartir ZIP',
+    'Compartir',
   );
+
+  /**
+   * Android rechaza los ZIP en la hoja de compartir (NotAllowedError). Se
+   * intenta, y si falla se descarga el fichero y se explica el motivo.
+   */
+  async function shareZip(current) {
+    const fallback = (message) => {
+      if (message) toast(message, { kind: 'error', timeout: 6500 });
+      download(current.blob, current.filename);
+    };
+
+    if (typeof navigator.share !== 'function') {
+      fallback('Este navegador no permite compartir ficheros. Se ha descargado el ZIP.');
+      return;
+    }
+
+    let file;
+    try {
+      file = new File([current.blob], current.filename, { type: 'application/zip' });
+    } catch {
+      fallback('No se pudo preparar el ZIP para compartir. Se ha descargado.');
+      return;
+    }
+
+    let canShare = true;
+    try {
+      canShare = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+    } catch {
+      canShare = false;
+    }
+    if (!canShare) {
+      fallback('Android no permite compartir archivos ZIP. Se ha descargado en Descargas.');
+      return;
+    }
+
+    try {
+      await navigator.share({ files: [file], title: state.visit?.name || 'Visita de obra' });
+      toast('ZIP preparado para compartir', { kind: 'ok' });
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      const reason = error?.name ? ` (${error.name})` : '';
+      fallback(`El móvil no ha permitido compartir el ZIP${reason}. Se ha descargado en Descargas.`);
+    }
+  }
 
   const exportBtn = h(
     'button',
@@ -659,6 +694,11 @@ export function openExportDialog() {
       status,
       resultBox,
       h('div', { class: 'row' }, downloadBtn, shareBtn),
+      h(
+        'p',
+        { class: 'muted small' },
+        'En Android el selector del sistema puede rechazar los ZIP. «Descargar» funciona siempre y luego puedes compartir el fichero desde Archivos o subirlo a Drive.',
+      ),
     ),
     actions: [{ label: 'Cerrar', kind: 'ghost' }],
   });
@@ -691,8 +731,7 @@ export function openExportDialog() {
       downloadBtn.disabled = false;
       shareBtn.disabled = false;
       status.textContent = 'Exportación preparada. Descárgala o compártela.';
-      toast('ZIP generado', { kind: 'ok' });
-      exportBtn.textContent = 'Volver a generar';
+      toast('ZIP generado', { kind: 'ok' });      exportBtn.textContent = 'Volver a generar';
     } catch (error) {
       status.textContent = 'Error al exportar.';
       toast(`No se pudo exportar: ${error.message}`, { kind: 'error' });
@@ -790,7 +829,7 @@ export async function openSettingsDialog() {
       persistBtn,
     ),
     h('hr', { class: 'hr' }),
-    h('p', { class: 'muted small' }, 'Fotos de obra · versión 0.1.0 · funciona sin conexión'),
+    h('p', { class: 'muted small' }, `Fotos de obra · versión ${APP_VERSION} · funciona sin conexión`),
     h(
       'button',
       {
