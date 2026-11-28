@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#0d1114">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Fotos de obra</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="src/assets/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="src/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="src/styles.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+
+  <header id="appbar">
+    <button id="btnBack" class="icon-btn" hidden aria-label="Volver" title="Volver a la lista de visitas">←</button>
+    <h1 id="appTitle">Fotos de obra</h1>
+    <span id="gpsChip" class="chip gps" hidden title="Precisión actual del GPS">GPS…</span>
+    <button id="btnSettings" class="icon-btn" aria-label="Ajustes" title="Ajustes de la aplicación">⚙</button>
+  </header>
+
+  <main id="screenHome" class="screen">
+    <div class="hero">
+      <h2>Visitas de obra</h2>
+      <p>Las fotos y los audios se guardan en este móvil. Exporta cada visita a un ZIP para llevarla al PC.</p>
+    </div>
+
+    <div id="visitList" class="cards"></div>
+    <p id="homeEmpty" class="empty" hidden>Todavía no hay visitas. Crea la primera con el botón de abajo.</p>
+
+    <button id="btnNewVisit" class="btn primary wide" title="Crear una visita nueva para agrupar fotos y audios">+ Nueva visita</button>
+  </main>
+
+  <main id="screenVisit" class="screen" hidden>
+    <div id="viewfinder">
+      <video id="cam" playsinline muted autoplay></video>
+
+      <div id="camMsg" class="cam-msg" hidden>
+        <p id="camMsgText">Cámara no disponible</p>
+        <div class="row">
+          <button id="btnCamRetry" class="btn" title="Volver a pedir permiso para usar la cámara">Reintentar</button>
+          <button id="btnCamImport" class="btn ghost" title="Añadir fotos desde la galería del móvil">Importar</button>
+        </div>
+      </div>
+
+      <div class="vf-top">
+        <div id="selChip" class="chip" title="Fotos a las que se vincularán las próximas grabaciones">Sin selección</div>
+        <div class="vf-tools">
+          <button id="btnTorch" class="icon-btn" hidden title="Encender o apagar la linterna">⚡</button>
+        </div>
+      </div>
+
+      <div class="vf-bottom">
+        <label class="zoom-wrap" hidden title="Zoom de la cámara">
+          <span class="muted">Zoom</span>
+          <input id="zoom" type="range" min="1" max="5" step="0.1" value="1">
+        </label>
+      </div>
+    </div>
+
+    <div id="recBar" class="recbar" hidden>
+      <span class="rec-dot"></span>
+      <span id="recTime" class="rec-time">0:00</span>
+      <div class="level" title="Nivel de la grabación"><i id="recLevel"></i></div>
+      <button id="btnRecCancel" class="btn ghost" title="Descartar esta grabación sin guardarla">Descartar</button>
+      <button id="btnRecStop" class="btn rec" title="Terminar y guardar la grabación">Parar</button>
+    </div>
+
+    <div id="captureRow" class="capture-row">
+      <button id="btnImport" class="btn ghost stack" title="Añadir fotos desde la galería del móvil">
+        <span class="big">＋</span><small>Importar</small>
+      </button>
+      <button id="btnShutter" class="shutter" aria-label="Hacer foto" title="Hacer una foto"></button>
+      <button id="btnRecord" class="btn rec stack" title="Grabar un audio que se vinculará a las fotos seleccionadas">
+        <span class="big">●</span><small id="recLabel">Grabar</small>
+      </button>
+    </div>
+
+    <div class="strip-head">
+      <span id="stripInfo">Sin fotos seleccionadas</span>
+      <button id="btnClearSel" class="link-btn" hidden title="Vaciar la selección de fotos">Limpiar</button>
+    </div>
+    <div id="strip" class="strip"></div>
+
+    <nav class="visit-nav">
+      <button id="btnGallery" title="Ver todas las fotos de la visita">Fotos <span id="nPhotos" class="pill">0</span></button>
+      <button id="btnAudios" title="Ver y gestionar los audios de la visita">Audios <span id="nAudios" class="pill">0</span></button>
+      <button id="btnMenu" title="Más acciones de la visita">Más</button>
+    </nav>
+  </main>
+
+  <input id="fileImport" type="file" accept="image/*" multiple hidden>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
