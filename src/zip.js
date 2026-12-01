@@ -14,10 +14,31 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
+export function crc32Update(crc, bytes) {
+  let c = crc >>> 0;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return c >>> 0;
+}
+
 export function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  return (crc32Update(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
+}
+
+async function blobCrc32(blob) {
+  if (typeof blob.stream === 'function') {
+    const reader = blob.stream().getReader();
+    let crc = 0xffffffff;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength) {
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        crc = crc32Update(crc, chunk);
+      }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+  return crc32(new Uint8Array(await blob.arrayBuffer()));
 }
 
 export function dosDateTime(date = new Date()) {
@@ -27,12 +48,15 @@ export function dosDateTime(date = new Date()) {
   return { dosDate: dosDate & 0xffff, dosTime: dosTime & 0xffff };
 }
 
-async function toBytes(data) {
-  if (data instanceof Uint8Array) return data;
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (typeof Blob !== 'undefined' && data instanceof Blob) return new Uint8Array(await data.arrayBuffer());
-  const text = typeof data === 'string' ? data : String(data);
-  return new TextEncoder().encode(text);
+async function toEntryPayload(data) {
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    return { payload: data, size: data.size, crc: await blobCrc32(data) };
+  }
+  let bytes;
+  if (data instanceof Uint8Array) bytes = data;
+  else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+  else bytes = new TextEncoder().encode(typeof data === 'string' ? data : String(data));
+  return { payload: bytes, size: bytes.length, crc: crc32(bytes) };
 }
 
 export class ZipWriter {
@@ -42,13 +66,13 @@ export class ZipWriter {
   }
 
   async add(name, data) {
-    const bytes = await toBytes(data);
+    const { payload, size, crc } = await toEntryPayload(data);
     const { dosDate, dosTime } = dosDateTime(this.date);
-    this.entries.push({ name, bytes, crc: crc32(bytes), dosDate, dosTime });
+    this.entries.push({ name, payload, size, crc, dosDate, dosTime });
   }
 
   get size() {
-    return this.entries.reduce((n, e) => n + e.bytes.length, 0);
+    return this.entries.reduce((n, e) => n + e.size, 0);
   }
 
   build() {
@@ -68,15 +92,15 @@ export class ZipWriter {
       view.setUint16(10, entry.dosTime, true);
       view.setUint16(12, entry.dosDate, true);
       view.setUint32(14, entry.crc, true);
-      view.setUint32(18, entry.bytes.length, true);
-      view.setUint32(22, entry.bytes.length, true);
+      view.setUint32(18, entry.size, true);
+      view.setUint32(22, entry.size, true);
       view.setUint16(26, nameBytes.length, true);
       view.setUint16(28, 0, true);
       header.set(nameBytes, 30);
 
-      parts.push(header, entry.bytes);
-      central.push({ nameBytes, crc: entry.crc, size: entry.bytes.length, dosDate: entry.dosDate, dosTime: entry.dosTime, offset });
-      offset += header.length + entry.bytes.length;
+      parts.push(header, entry.payload);
+      central.push({ nameBytes, crc: entry.crc, size: entry.size, dosDate: entry.dosDate, dosTime: entry.dosTime, offset });
+      offset += header.length + entry.size;
     }
 
     let centralSize = 0;

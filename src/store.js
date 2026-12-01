@@ -2,7 +2,14 @@ import * as db from './db.js';
 import { uid } from './util.js';
 
 const SETTINGS_KEY = 'fotos-obra.settings.v1';
-export const DEFAULT_SETTINGS = { maxPx: 2560, quality: 0.88, gps: true };
+export const DEFAULT_SETTINGS = {
+  maxPx: 2560,
+  quality: 0.88,
+  gps: true,
+  videoRes: 480,
+  videoMaxSec: 60,
+  videoAudio: true,
+};
 
 function readSettings() {
   try {
@@ -102,12 +109,32 @@ async function touchVisit() {
   await db.put('visits', state.visit);
 }
 
-export async function addPhoto({ blob, thumb, w, h, takenAt, gps }) {
+export const isVideo = (item) => item?.kind === 'video';
+
+export function describeItems(items = []) {
+  let photos = 0;
+  let videos = 0;
+  for (const item of items) {
+    if (isVideo(item)) videos += 1;
+    else photos += 1;
+  }
+  if (photos && videos) {
+    return `${photos} foto${photos > 1 ? 's' : ''} y ${videos} vídeo${videos > 1 ? 's' : ''}`;
+  }
+  if (videos) return `${videos} vídeo${videos > 1 ? 's' : ''}`;
+  return `${photos} foto${photos !== 1 ? 's' : ''}`;
+}
+
+export async function addPhoto({ blob, thumb, w, h, takenAt, gps, kind = 'photo', mime = '', durationMs = 0 }) {
   if (!state.visit) throw new Error('No hay visita abierta');
+  const video = kind === 'video';
   const photo = {
     id: uid('p'),
     visitId: state.visit.id,
     seq: nextSeq(state.photos),
+    kind: video ? 'video' : 'photo',
+    mime: mime || blob.type || (video ? 'video/mp4' : 'image/jpeg'),
+    durationMs: video ? Math.max(0, Math.round(durationMs || 0)) : 0,
     takenAt: takenAt || new Date().toISOString(),
     blob,
     thumb,
@@ -123,10 +150,15 @@ export async function addPhoto({ blob, thumb, w, h, takenAt, gps }) {
   return photo;
 }
 
-export async function replacePhoto(id, { blob, thumb, w, h, takenAt, gps }) {
+export async function replacePhoto(id, { blob, thumb, w, h, takenAt, gps, kind, mime, durationMs }) {
   const photo = state.photos.find((p) => p.id === id);
-  if (!photo) throw new Error('Foto no encontrada');
+  if (!photo) throw new Error('Elemento no encontrado');
+  const nextKind = kind || photo.kind || 'photo';
+  const video = nextKind === 'video';
   Object.assign(photo, {
+    kind: video ? 'video' : 'photo',
+    mime: mime || blob.type || (video ? 'video/mp4' : 'image/jpeg'),
+    durationMs: video ? Math.max(0, Math.round(durationMs || 0)) : 0,
     blob,
     thumb,
     w,

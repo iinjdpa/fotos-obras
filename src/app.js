@@ -2,6 +2,8 @@ import {
   addAudio,
   addPhoto,
   closeVisit,
+  describeItems,
+  isVideo,
   linkMany,
   listVisits,
   openVisit,
@@ -10,11 +12,12 @@ import {
 } from './store.js';
 import { Camera, jpegFrom } from './camera.js';
 import { Recorder } from './audio.js';
+import { VideoRecorder } from './video.js';
 import { Geo } from './geo.js';
 import { h, toast } from './ui.js';
 import { hooks } from './hooks.js';
 import * as views from './views.js';
-import { fmtDateTime, fmtDur, vibrate } from './util.js';
+import { fmtBytes, fmtDateTime, fmtDur, vibrate } from './util.js';
 import { requestPersistence } from './db.js';
 
 const el = (id) => document.getElementById(id);
@@ -38,7 +41,10 @@ const ui = {
   selChip: el('selChip'),
   torch: el('btnTorch'),
   zoom: el('zoom'),
+  modePhoto: el('modePhoto'),
+  modeVideo: el('modeVideo'),
   recBar: el('recBar'),
+  recKind: el('recKind'),
   recTime: el('recTime'),
   recLevel: el('recLevel'),
   recStop: el('btnRecStop'),
@@ -52,6 +58,7 @@ const ui = {
   stripInfo: el('stripInfo'),
   clearSel: el('btnClearSel'),
   gallery: el('btnGallery'),
+  galleryLabel: el('galleryLabel'),
   audios: el('btnAudios'),
   menu: el('btnMenu'),
   nPhotos: el('nPhotos'),
@@ -60,9 +67,14 @@ const ui = {
 
 const camera = new Camera(ui.cam);
 const recorder = new Recorder();
+const videoRecorder = new VideoRecorder();
 const geo = new Geo();
 
 let cameraReady = false;
+let captureMode = 'photo';
+let activeRecKind = null;
+let recVideoGps = null;
+let stoppingVideo = false;
 let flashEl = null;
 let wakeLock = null;
 let recTimer = 0;
@@ -92,6 +104,10 @@ hooks.setTitle = (name) => {
   ui.title.title = name;
 };
 hooks.pauseCamera = () => {
+  if (videoRecorder.active) {
+    videoRecorder.cancel();
+    stopRecUI();
+  }
   camera.stop();
   cameraReady = false;
 };
@@ -102,6 +118,13 @@ hooks.freshGps = () => (state.settings.gps ? geo.fresh() : null);
 hooks.onSettingsChanged = () => {
   syncGeo();
   updateGpsChip();
+  updateModeUI();
+  if (state.visit && camera.active && captureMode === 'video' && !videoRecorder.active) {
+    camera
+      .configure({ mode: 'video', videoRes: state.settings.videoRes })
+      .then(applyCameraCapabilities)
+      .catch(() => {});
+  }
 };
 
 /* ------------------------------------------------------------------ inicio */
@@ -146,10 +169,12 @@ async function enterVisit(id) {
     return;
   }
   state.selected.clear();
+  captureMode = 'photo';
   ui.home.hidden = true;
   ui.visit.hidden = false;
   ui.back.hidden = false;
   hooks.setTitle(state.visit.name);
+  updateModeUI();
   renderStrip();
   updateCounts();
   updateSelectionUI();
@@ -165,7 +190,10 @@ async function enterVisit(id) {
 
 function leaveVisit() {
   if (recorder.active) recorder.cancel();
+  if (videoRecorder.active) videoRecorder.cancel();
   stopRecUI();
+  captureMode = 'photo';
+  updateModeUI();
   camera.stop();
   cameraReady = false;
   geo.stop();
@@ -209,32 +237,87 @@ function cameraErrorMessage(error) {
   }
 }
 
+function applyCameraCapabilities(caps = { torch: false, zoom: null }) {
+  ui.torch.hidden = !caps.torch;
+  ui.torch.classList.remove('on');
+  const zoomWrap = ui.zoom.closest('.zoom-wrap');
+  if (caps.zoom) {
+    const zoom = Array.isArray(caps.zoom) ? { min: caps.zoom[0], max: caps.zoom[1], step: caps.zoom[2] || 0.1 } : caps.zoom;
+    ui.zoom.min = String(zoom.min ?? 1);
+    ui.zoom.max = String(zoom.max ?? 1);
+    ui.zoom.step = String(zoom.step ?? 0.1);
+    ui.zoom.value = String(zoom.min ?? 1);
+    if (zoomWrap) zoomWrap.hidden = false;
+  } else if (zoomWrap) {
+    zoomWrap.hidden = true;
+  }
+}
+
 async function startCamera() {
   if (!state.visit) return;
   ui.camMsg.hidden = true;
   try {
-    const caps = await camera.start();
+    const caps = await camera.start({ mode: captureMode, videoRes: state.settings.videoRes });
     cameraReady = true;
-    ui.torch.hidden = !caps.torch;
-    ui.torch.classList.remove('on');
-    const zoomWrap = ui.zoom.closest('.zoom-wrap');
-    if (caps.zoom) {
-      const zoom = Array.isArray(caps.zoom) ? { min: caps.zoom[0], max: caps.zoom[1], step: caps.zoom[2] || 0.1 } : caps.zoom;
-      ui.zoom.min = String(zoom.min ?? 1);
-      ui.zoom.max = String(zoom.max ?? 1);
-      ui.zoom.step = String(zoom.step ?? 0.1);
-      ui.zoom.value = String(zoom.min ?? 1);
-      if (zoomWrap) zoomWrap.hidden = false;
-    } else if (zoomWrap) {
-      zoomWrap.hidden = true;
-    }
+    applyCameraCapabilities(caps);
   } catch (error) {
     cameraReady = false;
     ui.camMsg.hidden = false;
     ui.camMsgText.textContent = cameraErrorMessage(error);
-    ui.torch.hidden = true;
-    const zoomWrap = ui.zoom.closest('.zoom-wrap');
-    if (zoomWrap) zoomWrap.hidden = true;
+    applyCameraCapabilities({ torch: false, zoom: null });
+  }
+}
+
+function updateModeUI() {
+  const isVid = captureMode === 'video';
+  const busy = recorder.active || videoRecorder.active;
+  ui.modePhoto.classList.toggle('active', !isVid);
+  ui.modePhoto.setAttribute('aria-pressed', String(!isVid));
+  ui.modeVideo.classList.toggle('active', isVid);
+  ui.modeVideo.setAttribute('aria-pressed', String(isVid));
+  ui.modeVideo.textContent = `Vídeo ${state.settings.videoRes}p`;
+  ui.modeVideo.title = `Modo vídeo: graba clips compactos a ${state.settings.videoRes}p${
+    state.settings.videoMaxSec > 0 ? ` (máx. ${state.settings.videoMaxSec} s)` : ''
+  }`;
+  ui.modePhoto.disabled = busy;
+  ui.modeVideo.disabled = busy;
+
+  ui.shutter.classList.toggle('video', isVid && !videoRecorder.active);
+  ui.shutter.classList.toggle('recording', videoRecorder.active);
+  if (videoRecorder.active) {
+    ui.shutter.setAttribute('aria-label', 'Parar vídeo');
+    ui.shutter.title = 'Parar y guardar el vídeo';
+    ui.shutter.disabled = false;
+  } else if (isVid) {
+    const maxHint = state.settings.videoMaxSec > 0 ? `, máx. ${state.settings.videoMaxSec} s` : '';
+    const soundHint = state.settings.videoAudio ? 'con sonido' : 'sin sonido';
+    ui.shutter.setAttribute('aria-label', 'Grabar vídeo');
+    ui.shutter.title = `Iniciar grabación de vídeo (${state.settings.videoRes}p ${soundHint}${maxHint})`;
+    ui.shutter.disabled = recorder.active;
+  } else {
+    ui.shutter.setAttribute('aria-label', 'Hacer foto');
+    ui.shutter.title = 'Hacer una foto';
+    ui.shutter.disabled = false;
+  }
+}
+
+async function setCaptureMode(nextMode) {
+  if (recorder.active || videoRecorder.active) return;
+  const target = nextMode === 'video' ? 'video' : 'photo';
+  if (captureMode === target && camera.mode === target) {
+    updateModeUI();
+    return;
+  }
+  captureMode = target;
+  updateModeUI();
+  vibrate(10);
+  if (camera.active) {
+    try {
+      const caps = await camera.configure({ mode: captureMode, videoRes: state.settings.videoRes });
+      applyCameraCapabilities(caps);
+    } catch {
+      /* si el controlador rechaza el cambio, mantiene el flujo actual */
+    }
   }
 }
 
@@ -244,6 +327,15 @@ function flash() {
   requestAnimationFrame(() => {
     requestAnimationFrame(() => flashEl.classList.remove('on'));
   });
+}
+
+async function onShutterClick() {
+  if (captureMode === 'video') {
+    if (videoRecorder.active) await stopVideoRecording({ save: true });
+    else await startVideoRecording();
+    return;
+  }
+  await capture();
 }
 
 async function capture() {
@@ -258,6 +350,8 @@ async function capture() {
     if (now - Math.max(lastCaptureAt, lastRecordAt) > BURST_GAP_MS) state.selected.clear();
     const photo = await addPhoto({
       ...shot,
+      kind: 'photo',
+      mime: 'image/jpeg',
       takenAt: new Date().toISOString(),
       gps: hooks.freshGps(),
     });
@@ -271,7 +365,7 @@ async function capture() {
   } catch (error) {
     toast(`No se pudo guardar la foto: ${error.message}`, { kind: 'error' });
   } finally {
-    ui.shutter.disabled = false;
+    updateModeUI();
   }
 }
 
@@ -292,13 +386,15 @@ function toggleSelect(photoId) {
 function renderStrip() {
   ui.strip.replaceChildren();
   if (!state.photos.length) {
-    ui.strip.append(h('span', { class: 'muted small' }, 'Las fotos que hagas aparecerán aquí.'));
+    ui.strip.append(h('span', { class: 'muted small' }, 'Las fotos y vídeos que captures aparecerán aquí.'));
     return;
   }
   const photos = [...state.photos].reverse();
   for (const photo of photos) {
     const position = state.photos.indexOf(photo) + 1;
     const selected = state.selected.has(photo.id);
+    const video = isVideo(photo);
+    const label = video ? `Vídeo ${position} (${fmtDur(photo.durationMs)})` : `Foto ${position}`;
     ui.strip.append(
       h(
         'button',
@@ -306,11 +402,12 @@ function renderStrip() {
           class: `thumb${selected ? ' selected' : ''}`,
           type: 'button',
           title: selected
-            ? `Foto ${position}: pulsar para quitarla de la selección`
-            : `Foto ${position}: pulsar para añadirla a la selección`,
+            ? `${label}: pulsar para quitar de la selección`
+            : `${label}: pulsar para añadir a la selección`,
           onclick: () => toggleSelect(photo.id),
         },
         h('img', { src: photoUrlForStrip(photo.id), alt: '' }),
+        video ? h('span', { class: 'vid-badge' }, `▶ ${fmtDur(photo.durationMs)}`) : null,
         h('span', { class: 'check' }, selected ? '✓' : ''),
       ),
     );
@@ -318,15 +415,22 @@ function renderStrip() {
 }
 
 function updateSelectionUI() {
-  const count = state.selected.size;
-  ui.selChip.textContent = count ? `${count} foto${count > 1 ? 's' : ''} seleccionada${count > 1 ? 's' : ''}` : 'Sin selección';
+  const selectedItems = state.photos.filter((p) => state.selected.has(p.id));
+  const count = selectedItems.length;
+  const desc = describeItems(selectedItems);
+  const allPhotos = count > 0 && selectedItems.every((p) => !isVideo(p));
+  const selWord = count === 1 ? (allPhotos ? 'seleccionada' : 'seleccionado') : allPhotos ? 'seleccionadas' : 'seleccionados';
+
+  const pronoun = count === 1 ? (allPhotos ? 'ella' : 'él') : allPhotos ? 'ellas' : 'ellos';
+
+  ui.selChip.textContent = count ? `${desc} ${selWord}` : 'Sin selección';
   ui.selChip.classList.toggle('selected', count > 0);
   ui.selChip.title = count
-    ? 'El próximo audio se vinculará a estas fotos'
-    : 'Sin fotos seleccionadas: el próximo audio quedará sin vincular';
+    ? 'El próximo audio independiente se vinculará a esta selección'
+    : 'Sin selección: el próximo audio quedará sin vincular';
   ui.stripInfo.textContent = count
-    ? `${count} foto${count > 1 ? 's' : ''} · el próximo audio se vinculará a ellas`
-    : 'Sin fotos seleccionadas';
+    ? `${desc} · el próximo audio se vinculará a ${pronoun}`
+    : 'Sin elementos seleccionados';
   ui.clearSel.hidden = count === 0;
   ui.recLabel.textContent = count ? `Grabar →${count}` : 'Grabar';
 }
@@ -334,6 +438,10 @@ function updateSelectionUI() {
 function updateCounts() {
   ui.nPhotos.textContent = String(state.photos.length);
   ui.nAudios.textContent = String(state.audios.length);
+  if (ui.galleryLabel) {
+    const hasVideos = state.photos.some((p) => isVideo(p));
+    ui.galleryLabel.textContent = hasVideos ? 'Medios' : 'Fotos';
+  }
 }
 
 /* ------------------------------------------------------------------ grabación */
@@ -355,8 +463,100 @@ function releaseWakeLock() {
   wakeLock = null;
 }
 
+async function startVideoRecording() {
+  if (videoRecorder.active || recorder.active) return;
+  if (!cameraReady) {
+    toast('La cámara no está lista', { kind: 'error' });
+    return;
+  }
+  recVideoGps = hooks.freshGps();
+  const maxMs = state.settings.videoMaxSec > 0 ? state.settings.videoMaxSec * 1000 : 0;
+
+  let startInfo;
+  try {
+    startInfo = await videoRecorder.start(camera, {
+      videoRes: state.settings.videoRes,
+      withAudio: state.settings.videoAudio,
+      maxDurationMs: maxMs,
+      onLevel: (value) => {
+        ui.recLevel.style.width = `${Math.round(value * 100)}%`;
+      },
+      onMaxReached: () => {
+        toast('Duración máxima alcanzada: vídeo guardado');
+        stopVideoRecording({ save: true });
+      },
+    });
+  } catch (error) {
+    toast(`No se pudo iniciar el vídeo: ${error.message}`, { kind: 'error' });
+    return;
+  }
+
+  if (startInfo?.micFallback) {
+    toast('Sin acceso al micrófono: grabando vídeo sin sonido');
+  }
+
+  activeRecKind = 'video';
+  ui.recBar.hidden = false;
+  if (ui.recKind) {
+    ui.recKind.hidden = false;
+    ui.recKind.textContent = `VÍDEO ${state.settings.videoRes}p`;
+  }
+  ui.record.disabled = true;
+  ui.importBtn.disabled = true;
+  recStartedAt = Date.now();
+  const fmtTimer = () => {
+    const cur = fmtDur(Date.now() - recStartedAt);
+    return maxMs ? `${cur} / ${fmtDur(maxMs)}` : cur;
+  };
+  ui.recTime.textContent = fmtTimer();
+  recTimer = setInterval(() => {
+    ui.recTime.textContent = fmtTimer();
+  }, 200);
+  updateModeUI();
+  acquireWakeLock();
+  vibrate(25);
+}
+
+async function stopVideoRecording({ save = true } = {}) {
+  if (stoppingVideo) return;
+  if (!videoRecorder.active) {
+    if (activeRecKind === 'video') stopRecUI();
+    return;
+  }
+  stoppingVideo = true;
+  try {
+    const result = save ? await videoRecorder.stop() : (await videoRecorder.cancel(), null);
+    stopRecUI();
+    if (!save || !result) return;
+    if (!result.bytes) {
+      toast('El vídeo es demasiado corto o ha quedado vacío', { kind: 'error' });
+      return;
+    }
+
+    const now = Date.now();
+    if (now - Math.max(lastCaptureAt, lastRecordAt) > BURST_GAP_MS) state.selected.clear();
+    const videoItem = await addPhoto({
+      ...result,
+      gps: recVideoGps || hooks.freshGps(),
+    });
+    recVideoGps = null;
+    state.selected.add(videoItem.id);
+    lastCaptureAt = now;
+    vibrate(20);
+    renderStrip();
+    updateCounts();
+    updateSelectionUI();
+    toast(`Vídeo guardado (${fmtDur(result.durationMs)} · ${fmtBytes(result.bytes)})`, { kind: 'ok' });
+  } catch (error) {
+    stopRecUI();
+    toast(`No se pudo guardar el vídeo: ${error.message}`, { kind: 'error' });
+  } finally {
+    stoppingVideo = false;
+  }
+}
+
 async function startRecording() {
-  if (recorder.active) return;
+  if (recorder.active || videoRecorder.active) return;
   recTargets = [...state.selected];
   try {
     await recorder.start({
@@ -368,13 +568,19 @@ async function startRecording() {
     toast(`No se pudo iniciar la grabación: ${error.message}`, { kind: 'error' });
     return;
   }
+  activeRecKind = 'audio';
   ui.recBar.hidden = false;
+  if (ui.recKind) {
+    ui.recKind.hidden = false;
+    ui.recKind.textContent = 'AUDIO';
+  }
   ui.record.disabled = true;
   recStartedAt = Date.now();
   ui.recTime.textContent = '0:00';
   recTimer = setInterval(() => {
     ui.recTime.textContent = fmtDur(Date.now() - recStartedAt);
   }, 200);
+  updateModeUI();
   acquireWakeLock();
   vibrate(25);
 }
@@ -382,9 +588,13 @@ async function startRecording() {
 function stopRecUI() {
   if (recTimer) clearInterval(recTimer);
   recTimer = 0;
+  activeRecKind = null;
   ui.recBar.hidden = true;
+  if (ui.recKind) ui.recKind.hidden = true;
   ui.record.disabled = false;
+  ui.importBtn.disabled = false;
   ui.recLevel.style.width = '0%';
+  updateModeUI();
   releaseWakeLock();
 }
 
@@ -404,12 +614,13 @@ async function stopRecording({ save = true } = {}) {
   const audio = await addAudio(result);
   if (recTargets.length) await linkMany(recTargets, [audio.id]);
   lastRecordAt = Date.now();
-  const linked = recTargets.length;
+  const targetItems = state.photos.filter((p) => recTargets.includes(p.id));
+  const linked = targetItems.length;
   updateCounts();
 
   toast(
     linked
-      ? `Audio guardado (${fmtDur(result.durationMs)}) vinculado a ${linked} foto${linked > 1 ? 's' : ''}`
+      ? `Audio guardado (${fmtDur(result.durationMs)}) vinculado a ${describeItems(targetItems)}`
       : `Audio guardado (${fmtDur(result.durationMs)}) sin vincular`,
     {
       kind: 'ok',
@@ -497,10 +708,18 @@ function wire() {
     else leaveVisit();
   });
   ui.settingsBtn.addEventListener('click', () => views.openSettingsDialog());
-  ui.shutter.addEventListener('click', capture);
+  ui.modePhoto.addEventListener('click', () => setCaptureMode('photo'));
+  ui.modeVideo.addEventListener('click', () => setCaptureMode('video'));
+  ui.shutter.addEventListener('click', onShutterClick);
   ui.record.addEventListener('click', startRecording);
-  ui.recStop.addEventListener('click', () => stopRecording({ save: true }));
-  ui.recCancel.addEventListener('click', () => stopRecording({ save: false }));
+  ui.recStop.addEventListener('click', () => {
+    if (activeRecKind === 'video') stopVideoRecording({ save: true });
+    else stopRecording({ save: true });
+  });
+  ui.recCancel.addEventListener('click', () => {
+    if (activeRecKind === 'video') stopVideoRecording({ save: false });
+    else stopRecording({ save: false });
+  });
   ui.importBtn.addEventListener('click', () => ui.fileImport.click());
   ui.camImport.addEventListener('click', () => ui.fileImport.click());
   ui.fileImport.addEventListener('change', async (event) => {
@@ -530,8 +749,11 @@ function wire() {
     if (state.visit) leaveVisit();
   });
 
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', async () => {
     if (document.hidden) {
+      if (videoRecorder.active) {
+        await stopVideoRecording({ save: true });
+      }
       if (camera.active) {
         camera.stop();
         cameraReady = false;
@@ -542,6 +764,7 @@ function wire() {
   });
 
   window.addEventListener('pagehide', () => {
+    if (videoRecorder.active) videoRecorder.cancel();
     camera.stop();
     if (recorder.active) recorder.cancel();
     releaseWakeLock();

@@ -1,9 +1,9 @@
 import { pad, slug } from './util.js';
 
 export const SCHEMA = 'fotos-visita-obra/v1';
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.2.0';
 
-/** Extensión coherente con el MIME real de la grabación. */
+/** Extensión coherente con el MIME real de la grabación de audio. */
 export function audioExt(mime = '') {
   const m = String(mime).toLowerCase();
   if (m.includes('ogg')) return 'ogg';
@@ -13,13 +13,32 @@ export function audioExt(mime = '') {
   return 'webm';
 }
 
+/** Extensión coherente con el contenedor real del vídeo grabado. */
+export function videoExt(mime = '') {
+  const m = String(mime).toLowerCase();
+  if (m.includes('mp4') || m.includes('avc1') || m.includes('h264')) return 'mp4';
+  if (m.includes('quicktime') || m.includes('mov')) return 'mov';
+  return 'webm';
+}
+
 /**
  * Nombres de fichero estables y legibles para el PC.
- * Se ordenan por `seq` (orden de captura), no por id.
+ * Fotos (IMG_xxxx.jpg) y vídeos (VID_xxxx.mp4/webm) llevan numeración propia
+ * respetando su orden de captura (`seq`).
  */
 export function namesFor(photos, audios) {
   const photoNames = new Map();
-  photos.forEach((photo, i) => photoNames.set(photo.id, `IMG_${pad(i + 1, 4)}.jpg`));
+  let imgCount = 0;
+  let vidCount = 0;
+  for (const photo of photos) {
+    if (photo.kind === 'video') {
+      vidCount += 1;
+      photoNames.set(photo.id, `VID_${pad(vidCount, 4)}.${videoExt(photo.mime)}`);
+    } else {
+      imgCount += 1;
+      photoNames.set(photo.id, `IMG_${pad(imgCount, 4)}.jpg`);
+    }
+  }
   const audioNames = new Map();
   audios.forEach((audio, i) => audioNames.set(audio.id, `AUD_${pad(i + 1, 4)}.${audioExt(audio.mime)}`));
   return { photos: photoNames, audios: audioNames };
@@ -36,6 +55,8 @@ export function buildManifest({ visit, photos, audios, links, names, exportedAt,
   const audioIds = new Set(audios.map((a) => a.id));
 
   const validLinks = links.filter((link) => photoIds.has(link.photoId) && audioIds.has(link.audioId));
+  const videoCount = photos.filter((p) => p.kind === 'video').length;
+  const onlyPhotoCount = photos.length - videoCount;
 
   return {
     schema: SCHEMA,
@@ -49,25 +70,36 @@ export function buildManifest({ visit, photos, audios, links, names, exportedAt,
       exportedAt: visit.exportedAt || null,
       notes: visit.notes || '',
     },
-    counts: { photos: photos.length, audios: audios.length, links: validLinks.length },
-    photos: photos.map((photo) => ({
-      id: photo.id,
-      seq: photo.seq,
-      file: names.photos.get(photo.id),
-      takenAt: photo.takenAt,
-      width: photo.w,
-      height: photo.h,
-      bytes: photo.bytes,
-      gps: photo.gps
-        ? {
-            lat: photo.gps.lat,
-            lng: photo.gps.lng,
-            accuracyM: photo.gps.acc ?? null,
-            at: photo.gps.at || null,
-          }
-        : null,
-      note: photo.note || '',
-    })),
+    counts: {
+      photos: onlyPhotoCount,
+      videos: videoCount,
+      audios: audios.length,
+      links: validLinks.length,
+    },
+    photos: photos.map((photo) => {
+      const isVid = photo.kind === 'video';
+      return {
+        id: photo.id,
+        seq: photo.seq,
+        kind: isVid ? 'video' : 'photo',
+        file: names.photos.get(photo.id),
+        mime: photo.mime || (isVid ? 'video/mp4' : 'image/jpeg'),
+        ...(isVid ? { durationMs: photo.durationMs || 0 } : {}),
+        takenAt: photo.takenAt,
+        width: photo.w,
+        height: photo.h,
+        bytes: photo.bytes,
+        gps: photo.gps
+          ? {
+              lat: photo.gps.lat,
+              lng: photo.gps.lng,
+              accuracyM: photo.gps.acc ?? null,
+              at: photo.gps.at || null,
+            }
+          : null,
+        note: photo.note || '',
+      };
+    }),
     audios: audios.map((audio) => ({
       id: audio.id,
       seq: audio.seq,

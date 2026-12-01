@@ -1,9 +1,9 @@
 {
   "name": "fotos-visitas-obra-sonido",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "PWA local para tomar fotos de visitas de obra y asociarles audio",
+  "description": "PWA local para tomar fotos y vídeos de visitas de obra y asociarles audio",
   "devDependencies": {
     "playwright-core": "^1.65.1"
   },

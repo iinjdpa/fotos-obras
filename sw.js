@@ -2,7 +2,7 @@
  * Service worker: app shell offline con estrategia «caché primero y
  * actualización en segundo plano». Al cambiar la versión se invalida la caché.
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `fotos-obra-${VERSION}`;
 
 const SHELL = [
@@ -23,6 +23,7 @@ const SHELL = [
   './src/store.js',
   './src/ui.js',
   './src/util.js',
+  './src/video.js',
   './src/views.js',
   './src/zip.js',
   './src/assets/icon-192.png',

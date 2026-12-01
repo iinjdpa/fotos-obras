@@ -114,16 +114,16 @@ export function openVisitMenu() {
     content: h(
       'div',
       { class: 'menu' },
-      item('Exportar ZIP', 'Fotos, audios, manifest.json y LEEME para el PC', () => openExportDialog()),
+      item('Exportar ZIP', 'Fotos, vídeos, audios, manifest.json y LEEME para el PC', () => openExportDialog()),
       item('Renombrar visita', 'Cambiar el nombre de la visita', () => openRenameDialog()),
-      item('Ajustes', 'Calidad de foto, GPS y almacenamiento', () => openSettingsDialog()),
+      item('Ajustes', 'Calidad de foto y vídeo, GPS y almacenamiento', () => openSettingsDialog()),
       item('Ir al inicio', 'Volver a la lista de visitas', () => hooks.goHome()),
       item(
         'Borrar esta visita',
-        'Elimina sus fotos y audios del móvil (no se puede deshacer)',
+        'Elimina sus fotos, vídeos y audios del móvil (no se puede deshacer)',
         async () => {
           const ok = await confirmDialog(
-            `Se borrarán del móvil ${state.photos.length} fotos y ${state.audios.length} audios de «${state.visit?.name}». Exporta antes si los necesitas.`,
+            `Se borrarán del móvil ${store.describeItems(state.photos)} y ${state.audios.length} audios de «${state.visit?.name}». Exporta antes si los necesitas.`,
             { okLabel: 'Borrar visita' },
           );
           if (!ok) return;
@@ -139,32 +139,37 @@ export function openVisitMenu() {
   return sheet;
 }
 
-/* ----------------------------------------------------------------- fotos */
+/* ----------------------------------------------------------------- fotos y vídeos */
 
 function openGallery() {
   const body = h('div', { class: 'grid' });
   const sheet = dialog({ title: 'Fotos de la visita', className: 'wide', content: body, actions: [{ label: 'Cerrar', kind: 'ghost' }] });
 
   const paint = () => {
-    sheet.dialog.querySelector('.sheet-head h2').textContent = `Fotos de la visita (${state.photos.length})`;
+    const hasVideos = state.photos.some((p) => store.isVideo(p));
+    const headTitle = hasVideos ? 'Fotos y vídeos de la visita' : 'Fotos de la visita';
+    sheet.dialog.querySelector('.sheet-head h2').textContent = `${headTitle} (${state.photos.length})`;
     body.replaceChildren();
     if (!state.photos.length) {
-      body.append(h('p', { class: 'empty' }, 'Todavía no hay fotos en esta visita.'));
+      body.append(h('p', { class: 'empty' }, 'Todavía no hay fotos ni vídeos en esta visita.'));
       return;
     }
     state.photos.forEach((photo, index) => {
       const audioCount = store.audiosOfPhoto(photo.id).length;
+      const video = store.isVideo(photo);
+      const kindLabel = video ? `Vídeo ${index + 1} (${fmtDur(photo.durationMs)})` : `Foto ${index + 1}`;
       body.append(
         h(
           'button',
           {
             class: 'tile',
             type: 'button',
-            title: `Foto ${index + 1}${audioCount ? ` · ${audioCount} audio(s)` : ' · sin audio'}`,
+            title: `${kindLabel}${audioCount ? ` · ${audioCount} audio(s)` : ' · sin audio'}`,
             onclick: () => openPhotoDetail(photo.id, paint),
           },
           h('img', { src: store.photoUrl(photo.id, true), alt: '', loading: 'lazy' }),
           h('span', { class: 'n' }, String(index + 1)),
+          video ? h('span', { class: 'vid-badge' }, `▶ ${fmtDur(photo.durationMs)}`) : null,
           audioCount ? h('span', { class: 'cnt' }, `🎙 ${audioCount}`) : null,
         ),
       );
@@ -176,7 +181,7 @@ function openGallery() {
 }
 
 export function openPhotoDetail(photoId, onChange = () => {}) {
-  const sheet = dialog({ title: 'Foto', className: 'wide', content: '', actions: [{ label: 'Cerrar', kind: 'ghost' }] });
+  const sheet = dialog({ title: 'Detalle', className: 'wide', content: '', actions: [{ label: 'Cerrar', kind: 'ghost' }] });
 
   const paint = () => {
     const index = state.photos.findIndex((photo) => photo.id === photoId);
@@ -186,20 +191,44 @@ export function openPhotoDetail(photoId, onChange = () => {}) {
       onChange();
       return;
     }
-    sheet.dialog.querySelector('.sheet-head h2').textContent = `Foto ${index + 1} de ${state.photos.length}`;
+    const video = store.isVideo(photo);
+    const kindCap = video ? 'Vídeo' : 'Foto';
+    const kindLow = video ? 'vídeo' : 'foto';
+    sheet.dialog.querySelector('.sheet-head h2').textContent = `${kindCap} ${index + 1} de ${state.photos.length}`;
 
     const audios = store.audiosOfPhoto(photoId);
-    const note = h('textarea', { class: 'input', rows: '2', placeholder: 'Nota de esta foto (se exporta en manifest.json)' }, photo.note || '');
+    const note = h(
+      'textarea',
+      { class: 'input', rows: '2', placeholder: `Nota de ${video ? 'este vídeo' : 'esta foto'} (se exporta en manifest.json)` },
+      photo.note || '',
+    );
+
+    const mediaEl = video
+      ? h('video', {
+          class: 'photo-full',
+          controls: true,
+          playsinline: true,
+          preload: 'metadata',
+          poster: store.photoUrl(photoId, true),
+          src: store.photoUrl(photoId),
+          title: `Reproducir vídeo ${index + 1}`,
+        })
+      : h('img', {
+          class: 'photo-full',
+          src: store.photoUrl(photoId),
+          alt: 'Foto de la visita',
+          title: `Foto ${index + 1} de la visita`,
+        });
 
     const content = h(
       'div',
       { class: 'detail' },
-      h('img', { class: 'photo-full', src: store.photoUrl(photoId), alt: 'Foto de la visita' }),
+      mediaEl,
       h(
         'div',
         { class: 'meta' },
-        h('span', {}, `Foto ${index + 1} · ${fmtDateTime(photo.takenAt)}`),
-        h('span', {}, `${photo.w}×${photo.h} · ${fmtBytes(photo.bytes)}`),
+        h('span', {}, `${kindCap} ${index + 1} · ${fmtDateTime(photo.takenAt)}`),
+        h('span', {}, `${photo.w}×${photo.h}${video ? ` · ${fmtDur(photo.durationMs)}` : ''} · ${fmtBytes(photo.bytes)}`),
         photo.gps
           ? h(
               'a',
@@ -222,7 +251,7 @@ export function openPhotoDetail(photoId, onChange = () => {}) {
           {
             class: 'btn',
             type: 'button',
-            title: 'Guardar esta nota en la foto',
+            title: `Guardar esta nota en ${video ? 'el vídeo' : 'la foto'}`,
             onclick: async () => {
               await store.updatePhoto(photoId, { note: note.value.trim() });
               toast('Nota guardada', { kind: 'ok' });
@@ -235,7 +264,7 @@ export function openPhotoDetail(photoId, onChange = () => {}) {
       h('h3', {}, `Audios vinculados (${audios.length})`),
       audios.length
         ? h('div', { class: 'audio-list' }, ...audios.map((audio) => audioCard(audio, { photoId, onChange: paint })))
-        : h('p', { class: 'muted' }, 'Ningún audio vinculado a esta foto.'),
+        : h('p', { class: 'muted' }, `Ningún audio vinculado a ${video ? 'este vídeo' : 'esta foto'}.`),
       h(
         'div',
         { class: 'row wrap' },
@@ -254,30 +283,31 @@ export function openPhotoDetail(photoId, onChange = () => {}) {
           {
             class: 'btn',
             type: 'button',
-            title: 'Volver a disparar la foto conservando sus audios y su nota',
+            title: `Volver a ${video ? 'grabar el vídeo' : 'disparar la foto'} conservando sus audios y su nota`,
             onclick: () => replacePhotoFlow(photoId, paint),
           },
-          'Sustituir foto',
+          `Sustituir ${kindLow}`,
         ),
         h(
           'button',
           {
             class: 'btn danger',
             type: 'button',
-            title: 'Borrar la foto; sus audios se conservan sin vínculo',
+            title: `Borrar ${video ? 'el vídeo' : 'la foto'}; sus audios se conservan sin vínculo`,
             onclick: async () => {
-              const ok = await confirmDialog('¿Borrar esta foto? Los audios no se borran, solo pierden este vínculo.', {
-                okLabel: 'Borrar foto',
-              });
+              const ok = await confirmDialog(
+                `¿Borrar ${video ? 'este vídeo' : 'esta foto'}? Los audios no se borran, solo pierden este vínculo.`,
+                { okLabel: `Borrar ${kindLow}` },
+              );
               if (!ok) return;
               await store.deletePhoto(photoId);
-              toast('Foto borrada');
+              toast(`${kindCap} ${video ? 'borrado' : 'borrada'}`);
               onChange();
               hooks.refreshVisit();
               sheet.close(null);
             },
           },
-          'Borrar foto',
+          `Borrar ${kindLow}`,
         ),
       ),
     );
@@ -290,20 +320,26 @@ export function openPhotoDetail(photoId, onChange = () => {}) {
 }
 
 async function replacePhotoFlow(photoId, after) {
+  const current = state.photos.find((p) => p.id === photoId);
+  const video = store.isVideo(current);
   hooks.pauseCamera();
   let shot = null;
   try {
     shot = await captureDialog({
+      mode: video ? 'video' : 'photo',
       maxPx: state.settings.maxPx,
       quality: state.settings.quality,
-      title: 'Sustituir foto',
+      videoRes: state.settings.videoRes,
+      videoMaxSec: state.settings.videoMaxSec,
+      videoAudio: state.settings.videoAudio,
+      title: video ? 'Sustituir vídeo' : 'Sustituir foto',
     });
   } finally {
     hooks.resumeCamera();
   }
   if (!shot) return;
   await store.replacePhoto(photoId, { ...shot, takenAt: new Date().toISOString(), gps: hooks.freshGps() });
-  toast('Foto sustituida; sus audios se mantienen', { kind: 'ok' });
+  toast(`${video ? 'Vídeo sustituido' : 'Foto sustituida'}; sus audios se mantienen`, { kind: 'ok' });
   after?.();
   hooks.refreshVisit();
 }
@@ -338,17 +374,26 @@ function audioCard(audio, { photoId = null, onChange = () => {} } = {}) {
         { class: 'audio-thumbs' },
         ...photos.map((photo) => {
           const position = state.photos.findIndex((p) => p.id === photo.id) + 1;
-          return h('img', {
-            src: store.photoUrl(photo.id, true),
-            alt: `Foto ${position}`,
-            title: `Abrir la foto ${position}`,
-            onclick: () => openPhotoDetail(photo.id, onChange),
-          });
+          const video = store.isVideo(photo);
+          const kindName = video ? 'el vídeo' : 'la foto';
+          return h(
+            'span',
+            { class: 'audio-thumb-item' },
+            h('img', {
+              src: store.photoUrl(photo.id, true),
+              alt: `${video ? 'Vídeo' : 'Foto'} ${position}`,
+              title: `Abrir ${kindName} ${position}`,
+              onclick: () => openPhotoDetail(photo.id, onChange),
+            }),
+            video ? h('span', { class: 'vid-mark' }, '▶') : null,
+          );
         }),
       )
-    : h('span', { class: 'muted' }, 'Sin fotos vinculadas');
+    : h('span', { class: 'muted' }, 'Sin elementos vinculados');
 
   if (photoId) {
+    const targetItem = state.photos.find((p) => p.id === photoId);
+    const targetVideo = store.isVideo(targetItem);
     return h(
       'article',
       { class: 'audio-row' },
@@ -362,14 +407,14 @@ function audioCard(audio, { photoId = null, onChange = () => {} } = {}) {
           {
             class: 'btn danger',
             type: 'button',
-            title: 'Quitar el vínculo entre este audio y la foto',
+            title: `Quitar el vínculo entre este audio y ${targetVideo ? 'el vídeo' : 'la foto'}`,
             onclick: async () => {
               await store.removeLink(photoId, audio.id);
               toast('Vínculo eliminado');
               onChange();
             },
           },
-          'Desvincular de esta foto',
+          `Desvincular de ${targetVideo ? 'este vídeo' : 'esta foto'}`,
         ),
       ),
     );
@@ -386,7 +431,12 @@ function audioCard(audio, { photoId = null, onChange = () => {} } = {}) {
       { class: 'actions' },
       h(
         'button',
-        { class: 'btn', type: 'button', title: 'Vincular este audio a más fotos', onclick: () => linkPhotosToAudio(audio.id, onChange) },
+        {
+          class: 'btn',
+          type: 'button',
+          title: 'Vincular este audio a más fotos o vídeos',
+          onclick: () => linkPhotosToAudio(audio.id, onChange),
+        },
         '+ Fotos',
       ),
       h(
@@ -520,19 +570,20 @@ function linkPhotosToAudio(audioId, after) {
   const linked = new Set(store.linkedPhotoIds(audioId));
   const candidates = state.photos.filter((photo) => !linked.has(photo.id));
   if (!candidates.length) {
-    toast('No quedan fotos por vincular');
+    toast('No quedan fotos ni vídeos por vincular');
     return;
   }
   const chosen = new Set();
   const grid = h('div', { class: 'grid' });
   for (const photo of candidates) {
     const position = state.photos.indexOf(photo) + 1;
+    const video = store.isVideo(photo);
     const tile = h(
       'button',
       {
         class: 'tile',
         type: 'button',
-        title: `Vincular el audio a la foto ${position}`,
+        title: `Vincular el audio ${video ? 'al vídeo' : 'a la foto'} ${position}`,
         onclick: () => {
           if (chosen.has(photo.id)) {
             chosen.delete(photo.id);
@@ -545,11 +596,12 @@ function linkPhotosToAudio(audioId, after) {
       },
       h('img', { src: store.photoUrl(photo.id, true), alt: '', loading: 'lazy' }),
       h('span', { class: 'n' }, String(position)),
+      video ? h('span', { class: 'vid-badge' }, `▶ ${fmtDur(photo.durationMs)}`) : null,
     );
     grid.append(tile);
   }
   dialog({
-    title: 'Vincular fotos',
+    title: 'Vincular fotos o vídeos',
     className: 'wide',
     content: grid,
     actions: [
@@ -559,11 +611,12 @@ function linkPhotosToAudio(audioId, after) {
         kind: 'primary',
         onClick: async () => {
           if (!chosen.size) {
-            toast('Marca al menos una foto');
+            toast('Marca al menos un elemento');
             return false;
           }
           await store.linkMany([...chosen], [audioId]);
-          toast(`${chosen.size} foto(s) vinculada(s)`, { kind: 'ok' });
+          const chosenItems = state.photos.filter((p) => chosen.has(p.id));
+          toast(`${store.describeItems(chosenItems)} vinculado(s)`, { kind: 'ok' });
           after?.();
           hooks.refreshVisit();
         },
@@ -576,6 +629,8 @@ function linkPhotosToAudio(audioId, after) {
 
 export function openExportDialog() {
   const photos = state.photos;
+  const videos = photos.filter((p) => store.isVideo(p));
+  const onlyPhotos = photos.filter((p) => !store.isVideo(p));
   const audios = state.audios;
   const bytes = store.totalBytes();
   let result = null;
@@ -663,7 +718,7 @@ export function openExportDialog() {
     {
       class: 'btn primary wide',
       type: 'button',
-      title: 'Generar el paquete con fotos, audios y manifest.json',
+      title: 'Generar el paquete con fotos, vídeos, audios y manifest.json',
       onclick: startExport,
     },
     'Exportar ZIP',
@@ -672,9 +727,9 @@ export function openExportDialog() {
   const summary = h(
     'div',
     { class: 'summary' },
-    h('div', {}, h('strong', {}, String(photos.length)), h('span', {}, 'fotos')),
-    h('div', {}, h('strong', {}, String(audios.length)), h('span', {}, 'audios')),
-    h('div', {}, h('strong', {}, String(state.links.length)), h('span', {}, 'vínculos')),
+    h('div', {}, h('strong', {}, String(onlyPhotos.length)), h('span', {}, 'fotos')),
+    h('div', {}, h('strong', {}, String(videos.length)), h('span', {}, 'vídeos')),
+    h('div', {}, h('strong', {}, String(audios.length)), h('span', {}, `audios (${state.links.length} vínculos)`)),
     h('div', {}, h('strong', {}, fmtBytes(bytes)), h('span', {}, 'medios en bruto')),
   );
 
@@ -687,7 +742,7 @@ export function openExportDialog() {
       h(
         'p',
         { class: 'muted' },
-        'El ZIP contiene IMG_xxxx.jpg, AUD_xxxx.webm, manifest.json con todas las relaciones, GPS y notas, y un LEEME.txt que explica la estructura.',
+        'El ZIP contiene IMG_xxxx.jpg, VID_xxxx.mp4/webm, AUD_xxxx.webm, manifest.json con todas las relaciones, GPS y notas, y un LEEME.txt que explica la estructura.',
       ),
       exportBtn,
       progress,
@@ -770,7 +825,34 @@ export async function openSettingsDialog() {
   });
   const qualityLabel = h('span', { class: 'muted' }, `${Math.round(settings.quality * 100)} %`);
 
-  const gpsToggle = h('input', { type: 'checkbox', checked: settings.gps, title: 'Guardar la posición GPS en cada foto' });
+  const gpsToggle = h('input', { type: 'checkbox', checked: settings.gps, title: 'Guardar la posición GPS en cada foto y vídeo' });
+
+  const videoResSelect = h(
+    'select',
+    { class: 'input', title: 'Resolución de los vídeos para mantener ligero el paquete ZIP' },
+    ...[
+      ['360', '360p · ultraligero (~3,5 MB/min)'],
+      ['480', '480p · recomendado (~5,5 MB/min)'],
+      ['720', '720p · detalle medio (~9,5 MB/min)'],
+    ].map(([value, label]) => h('option', { value, selected: String(settings.videoRes) === value }, label)),
+  );
+
+  const videoMaxSelect = h(
+    'select',
+    { class: 'input', title: 'Parada automática al grabar un vídeo para evitar archivos excesivos' },
+    ...[
+      ['30', '30 segundos'],
+      ['60', '60 segundos · recomendado'],
+      ['120', '2 minutos'],
+      ['0', 'Sin límite automático'],
+    ].map(([value, label]) => h('option', { value, selected: String(settings.videoMaxSec) === value }, label)),
+  );
+
+  const videoAudioToggle = h('input', {
+    type: 'checkbox',
+    checked: Boolean(settings.videoAudio),
+    title: 'Registrar también el micrófono durante la grabación del vídeo',
+  });
 
   maxSelect.addEventListener('change', () => {
     store.saveSettings({ maxPx: Number(maxSelect.value) });
@@ -783,6 +865,18 @@ export async function openSettingsDialog() {
   });
   gpsToggle.addEventListener('change', () => {
     store.saveSettings({ gps: gpsToggle.checked });
+    hooks.onSettingsChanged();
+  });
+  videoResSelect.addEventListener('change', () => {
+    store.saveSettings({ videoRes: Number(videoResSelect.value) });
+    hooks.onSettingsChanged();
+  });
+  videoMaxSelect.addEventListener('change', () => {
+    store.saveSettings({ videoMaxSec: Number(videoMaxSelect.value) });
+    hooks.onSettingsChanged();
+  });
+  videoAudioToggle.addEventListener('change', () => {
+    store.saveSettings({ videoAudio: videoAudioToggle.checked });
     hooks.onSettingsChanged();
   });
 
@@ -815,7 +909,18 @@ export async function openSettingsDialog() {
       h('span', { class: 'muted small' }, 'Se aplica a las fotos nuevas y a las importadas.'),
     ),
     h('label', { class: 'field' }, h('span', {}, 'Calidad JPEG'), quality, qualityLabel),
-    h('label', { class: 'switch' }, h('span', {}, 'Guardar GPS en cada foto'), gpsToggle),
+    h('hr', { class: 'hr' }),
+    h(
+      'label',
+      { class: 'field' },
+      h('span', {}, 'Resolución de los vídeos'),
+      videoResSelect,
+      h('span', { class: 'muted small' }, 'Baja resolución para mantener compacto el paquete ZIP.'),
+    ),
+    h('label', { class: 'field' }, h('span', {}, 'Duración máxima por vídeo'), videoMaxSelect),
+    h('label', { class: 'switch' }, h('span', {}, 'Grabar sonido integrado en el vídeo'), videoAudioToggle),
+    h('hr', { class: 'hr' }),
+    h('label', { class: 'switch' }, h('span', {}, 'Guardar GPS en cada foto y vídeo'), gpsToggle),
     h('hr', { class: 'hr' }),
     h(
       'div',

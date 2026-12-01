@@ -1,34 +1,49 @@
 import { ZipWriter } from './zip.js';
-import { buildManifest, exportBaseName, namesFor } from './manifest.js';
+import { buildManifest, exportBaseName, namesFor, videoExt } from './manifest.js';
 import { fmtBytes, fmtDateTime } from './util.js';
 
 function buildReadme({ visit, photos, audios, links }) {
+  const videos = photos.filter((p) => p.kind === 'video');
+  const onlyPhotos = photos.filter((p) => p.kind !== 'video');
+  const vidExt = videos.length ? videoExt(videos[0].mime) : 'mp4';
+
+  const contentLines = [];
+  if (onlyPhotos.length) {
+    contentLines.push(`IMG_0001.jpg … IMG_${String(onlyPhotos.length).padStart(4, '0')}.jpg  fotos en orden de captura`);
+  }
+  if (videos.length) {
+    contentLines.push(`VID_0001.${vidExt} … VID_${String(videos.length).padStart(4, '0')}.${vidExt}  vídeos compactos en orden de captura`);
+  }
+  if (audios.length) {
+    contentLines.push(`AUD_0001.webm … AUD_${String(audios.length).padStart(4, '0')}.webm  audios (Opus/WebM u otro formato nativo)`);
+  }
+  contentLines.push('manifest.json   estructura completa: fechas, GPS, notas y relaciones medio↔audio');
+
   const lines = [
     `Paquete de la visita de obra «${visit.name}»`,
     `Generado: ${fmtDateTime(new Date().toISOString())}`,
     '',
     'Contenido del ZIP',
     '-----------------',
-    `IMG_0001.jpg … IMG_${String(photos.length).padStart(4, '0')}.jpg  fotos en orden de captura`,
-    `AUD_0001.webm … AUD_${String(audios.length).padStart(4, '0')}.webm  audios (Opus/WebM)`,
-    'manifest.json   estructura completa: fechas, GPS, notas y relaciones imagen↔audio',
+    ...contentLines,
     '',
-    `Totales: ${photos.length} fotos, ${audios.length} audios, ${links.length} vínculos.`,
+    `Totales: ${onlyPhotos.length} fotos, ${videos.length} vídeos, ${audios.length} audios, ${links.length} vínculos.`,
     `Peso de los medios: ${fmtBytes(photos.reduce((n, p) => n + (p.bytes || 0), 0) + audios.reduce((n, a) => n + (a.bytes || 0), 0))}.`,
     '',
-    'Relaciones imagen↔audio',
-    '-----------------------',
-    'Cada elemento de "links" del manifest.json une una foto con un audio:',
+    'Relaciones medio↔audio',
+    '----------------------',
+    'Cada elemento de "links" del manifest.json une una foto o un vídeo con un audio:',
     '{ "photoId": "p...", "audioId": "a..." }',
-    'Una foto puede tener varios audios y un audio puede estar vinculado a varias fotos.',
-    'Para localizar los ficheros, usa "photos[].id → file" y "audios[].id → file".',
+    'Una foto o vídeo puede tener varios audios y un audio puede estar vinculado a varios medios.',
+    'Para localizar los ficheros, usa "photos[].id → file" (photos[].kind indica "photo" o "video") y "audios[].id → file".',
     '',
     'Metadatos',
     '---------',
+    '- photos[].kind: "photo" para imagen fija o "video" para vídeo.',
     '- photos[].takenAt / audios[].startedAt: fecha y hora ISO 8601 (UTC).',
     '- photos[].gps: latitud, longitud, precisión en metros y hora del último fix.',
     '- photos[].note / audios[].note: notas escritas en el móvil.',
-    '- audios[].durationMs: duración de la grabación en milisegundos.',
+    '- photos[].durationMs / audios[].durationMs: duración de la grabación en milisegundos.',
     '',
     'Conversión de audio en el PC (opcional)',
     '---------------------------------------',

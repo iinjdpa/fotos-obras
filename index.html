@@ -27,7 +27,7 @@
   <main id="screenHome" class="screen">
     <div class="hero">
       <h2>Visitas de obra</h2>
-      <p>Las fotos y los audios se guardan en este móvil. Exporta cada visita a un ZIP para llevarla al PC.</p>
+      <p>Las fotos, vídeos y audios se guardan en este móvil. Exporta cada visita a un ZIP para llevarla al PC.</p>
     </div>
 
     <div id="visitList" class="cards"></div>
@@ -60,13 +60,18 @@
           <span class="muted">Zoom</span>
           <input id="zoom" type="range" min="1" max="5" step="0.1" value="1">
         </label>
+        <div id="modeSwitch" class="mode-switch" role="group" aria-label="Modo de captura">
+          <button id="modePhoto" type="button" class="mode-btn active" aria-pressed="true" title="Modo foto: dispara imágenes fijas de alta nitidez">Foto</button>
+          <button id="modeVideo" type="button" class="mode-btn" aria-pressed="false" title="Modo vídeo: graba clips compactos de baja resolución">Vídeo</button>
+        </div>
       </div>
     </div>
 
     <div id="recBar" class="recbar" hidden>
       <span class="rec-dot"></span>
+      <span id="recKind" class="rec-kind" hidden>VÍDEO</span>
       <span id="recTime" class="rec-time">0:00</span>
-      <div class="level" title="Nivel de la grabación"><i id="recLevel"></i></div>
+      <div class="level" title="Nivel de sonido de la grabación"><i id="recLevel"></i></div>
       <button id="btnRecCancel" class="btn ghost" title="Descartar esta grabación sin guardarla">Descartar</button>
       <button id="btnRecStop" class="btn rec" title="Terminar y guardar la grabación">Parar</button>
     </div>
@@ -76,19 +81,19 @@
         <span class="big">＋</span><small>Importar</small>
       </button>
       <button id="btnShutter" class="shutter" aria-label="Hacer foto" title="Hacer una foto"></button>
-      <button id="btnRecord" class="btn rec stack" title="Grabar un audio que se vinculará a las fotos seleccionadas">
+      <button id="btnRecord" class="btn rec stack" title="Grabar un audio independiente vinculado a las fotos o vídeos seleccionados">
         <span class="big">●</span><small id="recLabel">Grabar</small>
       </button>
     </div>
 
     <div class="strip-head">
       <span id="stripInfo">Sin fotos seleccionadas</span>
-      <button id="btnClearSel" class="link-btn" hidden title="Vaciar la selección de fotos">Limpiar</button>
+      <button id="btnClearSel" class="link-btn" hidden title="Vaciar la selección actual">Limpiar</button>
     </div>
     <div id="strip" class="strip"></div>
 
     <nav class="visit-nav">
-      <button id="btnGallery" title="Ver todas las fotos de la visita">Fotos <span id="nPhotos" class="pill">0</span></button>
+      <button id="btnGallery" title="Ver todas las fotos y vídeos de la visita"><span id="galleryLabel">Fotos</span> <span id="nPhotos" class="pill">0</span></button>
       <button id="btnAudios" title="Ver y gestionar los audios de la visita">Audios <span id="nAudios" class="pill">0</span></button>
       <button id="btnMenu" title="Más acciones de la visita">Más</button>
     </nav>

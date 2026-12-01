@@ -78,16 +78,29 @@ await context.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async (constraints = {}) => {
       if (!constraints.video) return original(constraints);
       const canvas = document.createElement('canvas');
-      canvas.width = 720;
-      canvas.height = 1280;
+      canvas.width = 480;
+      canvas.height = 854;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#14352a';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = '#2fbf86';
-      ctx.beginPath();
-      ctx.arc(360, 640, 220, 0, Math.PI * 2);
-      ctx.fill();
-      return canvas.captureStream(15);
+      let tick = 0;
+      const paintFrame = () => {
+        tick += 1;
+        ctx.fillStyle = '#14352a';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#2fbf86';
+        ctx.beginPath();
+        ctx.arc(240 + Math.sin(tick * 0.3) * 40, 427, 140, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      paintFrame();
+      const stream = canvas.captureStream(24);
+      const interval = setInterval(() => {
+        if (stream.getVideoTracks().every((t) => t.readyState === 'ended')) {
+          clearInterval(interval);
+          return;
+        }
+        paintFrame();
+      }, 60);
+      return stream;
     };
   } catch {
     /* sin cámara simulada */
@@ -167,6 +180,25 @@ try {
   await topSheet().locator('button:has-text("Disparar")').click();
   await page.waitForTimeout(900);
   assert.equal(await page.locator('#nPhotos').textContent(), '1', 'sustituir no debe crear una foto nueva');
+  await topSheet().locator('.sheet-head .icon-btn').click();
+  await topSheet().locator('.sheet-head .icon-btn').click();
+
+  // Modo vídeo: conmutar, grabar clip compacto, verificar miniatura y reproductor
+  await page.click('#modeVideo');
+  await page.waitForSelector('#btnShutter.video');
+  await page.click('#btnShutter');
+  await page.waitForSelector('#btnShutter.recording');
+  await page.waitForSelector('#recBar:not([hidden])');
+  await page.waitForTimeout(1300);
+  await page.click('#btnShutter');
+  await page.waitForFunction(() => document.querySelector('#nPhotos')?.textContent === '2');
+  assert.equal(await page.locator('#strip .vid-badge').count(), 1, 'la tira debe marcar el vídeo con insignia');
+  assert.equal(await page.locator('#galleryLabel').textContent(), 'Medios');
+
+  await page.click('#btnGallery');
+  await page.waitForSelector('dialog[open] .grid .tile .vid-badge');
+  await page.locator('dialog[open] .grid .tile').nth(1).click();
+  await page.waitForSelector('dialog[open] video.photo-full');
   await topSheet().locator('.sheet-head .icon-btn').click();
   await topSheet().locator('.sheet-head .icon-btn').click();
 
